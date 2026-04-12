@@ -53,6 +53,9 @@ def get_stratified_tickers(df_clean: pd.DataFrame, seed: int = 42, n_deciles: in
     return target_tickers, sampled_df
 
 def map_ticker_list_to_yahoo(tickers: list) -> list:
+    # 1. Usuwamy kropki z tickerów (zamiana BRK.B -> BRKB)
+    tickers_clean = [t.replace('.', '') for t in tickers]
+    
     symbology_map = {
         'BRKB': 'BRK-B', 'BRKA': 'BRK-A',
         'BFB': 'BF-B', 'BFA': 'BF-A',
@@ -63,7 +66,8 @@ def map_ticker_list_to_yahoo(tickers: list) -> list:
         'JWB': 'JW-B', 'GEFB': 'GEF-B',
         'GTLSB': 'GTLS-B'
     }
-    return [symbology_map.get(ticker, ticker) for ticker in tickers]
+    # 2. Teraz mapujemy wyczyszczone tickery
+    return [symbology_map.get(t, t) for t in tickers_clean]
 
 def main():
     try:

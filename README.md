@@ -1,6 +1,6 @@
 # Mean Reversion Market Physics
 
-Analiza zderzenia modeli ML ze friction costs i tail risk w strategiach mean-reversion.
+Analiza wpływu kosztów transakcyjnych i ryzyka ogona na modele ML w strategiach powrotu do średniej.
 
 ## Jak uruchomić
 ```bash
