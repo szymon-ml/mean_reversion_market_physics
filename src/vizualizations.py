@@ -32,7 +32,7 @@ def plot_portfolio_decile_exposure(port_df: pd.DataFrame, universe_csv_path: str
     # Wykres A: Średni udział w całym okresie
     avg_exposure = daily_composition_pct.mean()
     avg_exposure.plot(kind='bar', ax=axes[0], color='tab:blue', edgecolor='black')
-    axes[0].set_title('Średnia Ekspozycja Portfela na Decyle (MSE)')
+    axes[0].set_title('Średnia Ekspozycja Portfela na Decyle')
     axes[0].set_xlabel('Decyl')
     axes[0].set_ylabel('Średni % Kapitału w Portfelu')
     axes[0].grid(axis='y', linestyle='--', alpha=0.7)
