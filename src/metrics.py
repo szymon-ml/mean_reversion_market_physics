@@ -21,6 +21,36 @@ def evaluate_model(df, target_col, pred_col):
 
     return
 
+def evaluate_ranking_model(df, target_col, pred_col):
+    temp_df = df.dropna(subset=[pred_col])
+    
+    # 1. Rank IC (Spearman) - To jest Twój złoty standard
+    ic = temp_df[pred_col].corr(temp_df[target_col], method='spearman')
+    
+    # 2. Daily IC - Czy model działa stabilnie każdego dnia?
+    # Średnia z korelacji liczonych codziennie (zapobiega dominacji jednego okna)
+    daily_ic = temp_df.groupby('date').apply(
+        lambda x: x[pred_col].corr(x[target_col], method='spearman')
+    ).mean()
+    
+    # 3. Top-25 Mean Return (Proxy dla portfela)
+    # Sprawdzamy, ile średnio zarobiły spółki, które model uznał za 25 najlepszych
+    def top_k_return(x, k=25):
+        top_indices = x[pred_col].nlargest(k).index
+        return x.loc[top_indices, target_col].mean()
+
+    top_25_ret = temp_df.groupby('date').apply(top_k_return).mean()
+    
+    # 4. Benchmarking (Średni zwrot całego uniwersum)
+    market_avg = temp_df.groupby('date')[target_col].mean().mean()
+
+    print(f"--- Ranking Model Evaluation ---")
+    print(f"Global Rank IC:    {ic:.4f}")
+    print(f"Mean Daily IC:     {daily_ic:.4f}")
+    print(f"Top 25 Avg Return: {top_25_ret:.4%}")
+    print(f"Market Avg Return: {market_avg:.4%}")
+    print(f"Alpha (Top25 - Mkt): {(top_25_ret - market_avg):.4%}")
+
 def calculate_portfolio_metrics(port_df: pd.DataFrame) -> pd.DataFrame:
     """
     Agregacja wyników do szeregu czasowego z wyliczaniem metryk ryzyka (Gross).
