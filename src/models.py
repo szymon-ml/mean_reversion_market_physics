@@ -76,6 +76,41 @@ def generate_survivor_benchmark(df: pd.DataFrame) -> pd.DataFrame:
     
     return bench_df
 
+def generate_survivor_benchmark_updated(df: pd.DataFrame, start_date: str | pd.Timestamp = "2015-01-15") -> pd.DataFrame:
+    """
+    Tworzy benchmark Equal Weight dla wszystkich ocalałych spółek.
+    Zsynchronizowany czasowo z modelami ML za pomocą 'start_date'.
+    """
+    # 1. Wyrównanie horyzontu (Time Alignment)
+    if start_date is not None:
+        start_date = pd.to_datetime(start_date)
+        # Szybkie maskowanie po poziomie MultiIndexu
+        mask = df.index.get_level_values('date') >= start_date
+        bench_df = df[mask][['ret_1d']].copy()
+    else:
+        bench_df = df[['ret_1d']].copy()
+    
+    bench_df['target_position'] = 1.0
+    
+    # 2. Obliczenie wag
+    counts = bench_df.groupby(level='date')['target_position'].transform('size')
+    bench_df['weight'] = 1.0 / counts
+    
+    # 3. Przesunięcie wag i Turnover
+    bench_df['prev_weight'] = bench_df.groupby(level='ticker')['weight'].shift(1).fillna(0.0)
+    bench_df['turnover'] = (bench_df['weight'] - bench_df['prev_weight']).abs()
+    
+    # 4. Gross PnL
+    bench_df['gross_pnl'] = bench_df['prev_weight'] * bench_df['ret_1d']
+
+    # UWAGA NA TEN KROK: 
+    # Usunięcie pierwszej daty z już przyciętego zbioru usunie Twój pierwszy dzień handlu OOS.
+    # Zamiast dropować cały dzień (co desynchronizuje testy), lepiej zostawić go w zbiorze,
+    # ponieważ 'prev_weight' wynosi 0.0, więc 'gross_pnl' naturalnie wyniesie 0.0 (koszt inicjalizacji portfela).
+    
+    # Usunąłem linijkę: bench_df = bench_df.drop(bench_df.index.get_level_values('date').min(), level='date')
+    
+    return bench_df
 
 def train_naive_mse_model(df: pd.DataFrame, splits: list, feature_cols: list, target_col: str = 'target_ret_5d'):
     # Inicjalizacja kolumny na predykcje out-of-sample (OOS)
@@ -181,12 +216,17 @@ def train_lambdarank_model(df: pd.DataFrame, splits: list, feature_cols: list, t
         fold_train = df.iloc[train_idx]
         fold_test = df.iloc[test_idx]
         
-        # Podział chronologiczny 80/20 na właściwy trening i walidację (Early Stopping)
-        n_train = len(fold_train)
-        split_point = int(n_train * 0.8)
+        # POPRAWKA: Podział chronologiczny po DATACH, a nie wierszach
+        fold_dates = fold_train.index.get_level_values('date').unique().sort_values()
+        split_idx = int(len(fold_dates) * 0.8)
         
-        sub_train = fold_train.iloc[:split_point]
-        val_train = fold_train.iloc[split_point:]
+        # Ustalenie okien czasowych z 5-dniowym wewnętrznym EMBARGO
+        sub_train_dates = fold_dates[:split_idx]
+        val_dates = fold_dates[split_idx + 5:]
+        
+        # Wektoryzowane cięcie po głównym poziomie MultiIndeksu (szybkie i bezpieczne)
+        sub_train = fold_train.loc[sub_train_dates[0]:sub_train_dates[-1]]
+        val_train = fold_train.loc[val_dates[0]:val_dates[-1]]
         
         # 1. GENEROWANIE TABLIC GRUP (Wymóg LambdaRank)
         # Model musi wiedzieć, ile wierszy składa się na jedną sesję (query).
