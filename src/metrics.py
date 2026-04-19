@@ -51,51 +51,8 @@ def evaluate_ranking_model(df, target_col, pred_col):
     print(f"Market Avg Return: {market_avg:.4%}")
     print(f"Alpha (Top25 - Mkt): {(top_25_ret - market_avg):.4%}")
 
-def calculate_portfolio_metrics(port_df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Agregacja wyników do szeregu czasowego z wyliczaniem metryk ryzyka (Gross).
-    Zakładamy 252 dni sesyjne w roku dla annualizacji.
-    """
-    # 1. Agregacja dzienna
-    port_ts = port_df.groupby(level='date').agg(
-        gross_ret=('gross_pnl', 'sum'),
-        daily_turnover=('turnover', 'sum'),
-        active_positions=('target_position', 'sum')
-    )
-    
-    # 2. Skumulowany zwrot i Drawdown
-    port_ts['cum_gross_ret'] = (1 + port_ts['gross_ret']).cumprod() - 1
-    
-    # Max Drawdown: odległość bieżącego kapitału od dotychczasowego szczytu
-    running_max = (1 + port_ts['cum_gross_ret']).cummax()
-    port_ts['drawdown'] = (1 + port_ts['cum_gross_ret']) / running_max - 1
-    max_dd = port_ts['drawdown'].min()
-    
-    # 3. Metryki Annualizowane (R_a, Vol_a, Sharpe)
-    mean_ret = port_ts['gross_ret'].mean()
-    std_ret = port_ts['gross_ret'].std()
-    
-    ann_ret = mean_ret * 252
-    ann_vol = std_ret * np.sqrt(252)
-    sharpe = ann_ret / ann_vol if ann_vol > 0 else 0
-    
-    # 4. Statystyki pomocnicze
-    win_rate = (port_ts['gross_ret'] > 0).mean()
-    
-    # Print raportu (High ROI dla szybkiej diagnostyki)
-    print(f"--- Portfolio Performance (Gross) ---")
-    print(f"Annualized Return:    {ann_ret:.2%}")
-    print(f"Annualized Vol:       {ann_vol:.2%}")
-    print(f"Sharpe Ratio:         {sharpe:.2f}")
-    print(f"Max Drawdown:         {max_dd:.2%}")
-    print(f"Win Rate (Days):      {win_rate:.2%}")
-    print(f"Avg Daily Turnover:   {port_ts['daily_turnover'].mean():.2%}")
-    print(f"Avg Active Positions: {port_ts['active_positions'].mean():.1f}")
-    
-    return port_ts
 
-
-def calculate_portfolio_metrics_updated(port_df: pd.DataFrame) -> pd.DataFrame:
+def calculate_portfolio_metrics_gross(port_df: pd.DataFrame) -> pd.DataFrame:
     """
     Agregacja wyników OOS do szeregu czasowego z wyliczaniem metryk ryzyka.
     """
@@ -143,5 +100,99 @@ def calculate_portfolio_metrics_updated(port_df: pd.DataFrame) -> pd.DataFrame:
     print(f"Win Rate (Days):      {win_rate:.2%}")
     print(f"Avg Daily Turnover:   {port_ts['daily_turnover'].mean():.2%}")
     print(f"Avg Active Positions: {port_ts['active_positions'].mean():.1f}")
+    
+    return port_ts
+
+
+def calculate_portfolio_metrics_merge(port_df: pd.DataFrame, risk_free_rate: float = 0.04) -> pd.DataFrame:
+    """
+    Comprehensive OOS metric aggregation including Gross/Net, CAGR, Arithmetic Returns, and Turnover.
+    """
+    # 1. Daily Aggregation
+    port_ts = port_df.groupby(level='date').agg(
+        gross_ret=('gross_pnl', 'sum'),
+        net_ret=('net_pnl', 'sum'),
+        daily_friction=('trade_friction', 'sum'),
+        daily_turnover=('turnover', 'sum'),
+        active_positions=('target_position', 'sum')
+    )
+    
+    # Izolacja OOS
+    if port_ts['active_positions'].max() == 0:
+        raise ValueError("Portfel nigdy nie otworzył pozycji. Sprawdź sygnały.")
+        
+    first_active_date = port_ts[port_ts['active_positions'] > 0].index.min()
+    port_ts = port_ts.loc[first_active_date:].copy()
+
+    # 2. Cumulative Returns and Drawdowns
+    for col in ['gross', 'net']:
+        ret_col = f'{col}_ret'
+        cum_col = f'cum_{col}_ret'
+        
+        port_ts[cum_col] = (1 + port_ts[ret_col]).cumprod() - 1
+        running_max = (1 + port_ts[cum_col]).cummax()
+        port_ts[f'drawdown_{col}'] = (1 + port_ts[cum_col]) / running_max - 1
+
+    # Obliczenie czasu trwania w latach dla CAGR
+    days_total = (port_ts.index.max() - port_ts.index.min()).days
+    years_total = days_total / 365.25
+
+    # 3. Metrics Calculation (Gross & Net)
+    metrics = {}
+    for col in ['gross', 'net']:
+        ret_col = f'{col}_ret'
+        cum_col = f'cum_{col}_ret'
+        dd_col = f'drawdown_{col}'
+        
+        # CAGR
+        total_ret = port_ts[cum_col].iloc[-1]
+        cagr = (1 + total_ret)**(1 / years_total) - 1 if years_total > 0 else 0
+        
+        # Arithmetic Annualized Return & Volatility
+        arithmetic_ret = port_ts[ret_col].mean() * 252
+        volatility = port_ts[ret_col].std() * np.sqrt(252)
+        
+        # Sharpe Ratio (Excess Return)
+        excess_ret = arithmetic_ret - risk_free_rate
+        sharpe = excess_ret / volatility if volatility > 0 else 0
+        
+        # Drawdown & Win Rate
+        max_dd = port_ts[dd_col].min()
+        win_rate = (port_ts[ret_col] > 0).mean()
+        
+        metrics[col] = {
+            'CAGR': cagr,
+            'Arithmetic Ret': arithmetic_ret,
+            'Volatility': volatility,
+            'Sharpe (vs RF)': sharpe,
+            'Max Drawdown': max_dd,
+            'Win Rate': win_rate
+        }
+
+    # 4. Averages
+    avg_turnover = port_ts['daily_turnover'].mean()
+    avg_positions = port_ts['active_positions'].mean()
+    avg_friction = port_ts['daily_friction'].mean()
+
+    # 5. Raportowanie
+    print(f"--- Portfolio Performance (OOS) | Risk-Free: {risk_free_rate:.1%} ---")
+    print(f"Period:               {port_ts.index.min().date()} to {port_ts.index.max().date()}")
+    print(f"Avg Daily Turnover:   {avg_turnover:.2%}")
+    print(f"Avg Active Positions: {avg_positions:.1f}")
+    print(f"Avg Daily Friction:   {avg_friction:.4%}")
+    print("-" * 52)
+    print(f"{'Metric':<18} | {'Gross':<12} | {'Net':<12}")
+    print("-" * 52)
+    
+    # Print dynamically to ensure column alignment
+    for key in metrics['gross'].keys():
+        gross_val = metrics['gross'][key]
+        net_val = metrics['net'][key]
+        
+        if 'Sharpe' in key:
+            print(f"{key:<18} | {gross_val:>11.2f}  | {net_val:>11.2f}")
+        else:
+            print(f"{key:<18} | {gross_val:>11.2%}  | {net_val:>11.2%}")
+    print("-" * 52)
     
     return port_ts

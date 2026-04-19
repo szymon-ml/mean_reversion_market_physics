@@ -112,6 +112,51 @@ def generate_survivor_benchmark_updated(df: pd.DataFrame, start_date: str | pd.T
     
     return bench_df
 
+
+def generate_buy_and_hold_benchmark(df: pd.DataFrame, start_date: str | pd.Timestamp = "2015-01-15") -> pd.DataFrame:
+    """
+    Creates a passive Buy-and-Hold benchmark compatible with standard metric pipelines.
+    Allocates 1/N capital on start_date and lets weights drift naturally.
+    """
+    start_date = pd.to_datetime(start_date)
+    mask = df.index.get_level_values('date') >= start_date
+    bench_df = df[mask][['ret_1d']].copy()
+    
+    # 1. Identify the starting universe
+    first_date = bench_df.index.get_level_values('date').min()
+    initial_assets = bench_df.xs(first_date, level='date').index
+    N = len(initial_assets)
+    
+    # Filter out any assets that didn't exist on day 1
+    bench_df = bench_df[bench_df.index.get_level_values('ticker').isin(initial_assets)].copy()
+    
+    # 2. Calculate capital growth
+    bench_df['gross_ret'] = 1.0 + bench_df['ret_1d']
+    bench_df['cum_ret'] = bench_df.groupby(level='ticker')['gross_ret'].cumprod()
+    
+    # 3. Calculate unnormalized weight (dollar value of the initial 1/N allocation)
+    bench_df['portfolio_value'] = (1.0 / N) * bench_df['cum_ret']
+    
+    # 4. Calculate actual daily portfolio weights (Drifting)
+    daily_total_value = bench_df.groupby(level='date')['portfolio_value'].transform('sum')
+    bench_df['weight'] = bench_df['portfolio_value'] / daily_total_value
+    
+    # 5. Schema Alignment for Metrics Function
+    bench_df['target_position'] = 1.0 
+    bench_df['turnover'] = 0.0 # Buy and hold has zero turnover after initialization
+    
+    # Shift weights to calculate PnL correctly for the day's return
+    bench_df['prev_weight'] = bench_df.groupby(level='ticker')['weight'].shift(1)
+    
+    # On day 1, the weight before the return was applied is exactly 1/N
+    bench_df['prev_weight'] = bench_df['prev_weight'].fillna(1.0 / N) 
+    
+    # Gross PnL maps to 'gross_ret' when summed across the date level in your pipeline
+    bench_df['gross_pnl'] = bench_df['prev_weight'] * bench_df['ret_1d']
+    
+    return bench_df
+
+
 def train_naive_mse_model(df: pd.DataFrame, splits: list, feature_cols: list, target_col: str = 'target_ret_5d'):
     # Inicjalizacja kolumny na predykcje out-of-sample (OOS)
     df = df.copy()
