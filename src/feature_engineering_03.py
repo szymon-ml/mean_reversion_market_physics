@@ -47,6 +47,12 @@ def create_features(df: pd.DataFrame) -> pd.DataFrame:
     vol_sma_20 = ts_grouper['volume'].rolling(20).mean().reset_index(level=0, drop=True)
     feat_df['rel_vol_20'] = feat_df['volume'] / (vol_sma_20 + 1e-8)
     
+    # === NOWE: Wektoryzowana kalkulacja Dollar Volume (ADV 20d) ===
+    # Używamy close i volume do precyzyjnego oszacowania płynności w dolarach
+    feat_df['dollar_volume'] = feat_df['close'] * feat_df['volume']
+    feat_df['adv_20d'] = ts_grouper['dollar_volume'].rolling(20).median().reset_index(level=0, drop=True)
+    # ==============================================================
+
     # TARGET: Zwrot z 5 dni roboczych (t do t+5)
     feat_df['target_ret_5d'] = ts_grouper['adj_close'].pct_change(5).shift(-5)
     
@@ -73,6 +79,12 @@ def create_features(df: pd.DataFrame) -> pd.DataFrame:
     z_cols = [f"{f}_z" for f in features_to_zscore]
     feat_df[z_cols] = (feat_df[features_to_zscore] - cross_mean) / cross_std
     feat_df[z_cols] = feat_df[z_cols].fillna(0.0)
+
+    # === NOWE: Twardy filtr płynności (odcięcie mikro-capów / zombie stocks) ===
+    LIQUIDITY_THRESHOLD = 100_000  # 100k USD dziennego obrotu
+    feat_df = feat_df[feat_df['adv_20d'] >= LIQUIDITY_THRESHOLD].copy()
+    # Usuwamy kolumny pomocnicze, by nie wpadły jako cechy do modelu
+    feat_df = feat_df.drop(columns=['dollar_volume', 'adv_20d'])
     
     # 3. CZYSZCZENIE
     feat_df = feat_df.dropna(subset=['target_ret_5d'])

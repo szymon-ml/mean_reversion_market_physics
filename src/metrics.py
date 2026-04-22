@@ -104,7 +104,7 @@ def calculate_portfolio_metrics_gross(port_df: pd.DataFrame) -> pd.DataFrame:
     return port_ts
 
 
-def calculate_portfolio_metrics_merge(port_df: pd.DataFrame, risk_free_rate: float = 0.04) -> pd.DataFrame:
+def calculate_portfolio_metrics_merge(port_df: pd.DataFrame, risk_free_rate: float = 0.03) -> pd.DataFrame:
     """
     Comprehensive OOS metric aggregation including Gross/Net, CAGR, Arithmetic Returns, and Turnover.
     """
@@ -169,10 +169,15 @@ def calculate_portfolio_metrics_merge(port_df: pd.DataFrame, risk_free_rate: flo
             'Win Rate': win_rate
         }
 
-    # 4. Averages
+    # 4. Averages & Frictional Drag Ratio (FDR)
     avg_turnover = port_ts['daily_turnover'].mean()
     avg_positions = port_ts['active_positions'].mean()
     avg_friction = port_ts['daily_friction'].mean()
+
+    cagr_gross = metrics['gross']['CAGR']
+    cagr_net = metrics['net']['CAGR']
+    fdr = (cagr_gross - cagr_net) / abs(cagr_gross) if cagr_gross != 0 else 0
+    exec_cost_bps = (avg_friction / avg_turnover) * 10000 if avg_turnover != 0 else 0
 
     # 5. Raportowanie
     print(f"--- Portfolio Performance (OOS) | Risk-Free: {risk_free_rate:.1%} ---")
@@ -180,6 +185,8 @@ def calculate_portfolio_metrics_merge(port_df: pd.DataFrame, risk_free_rate: flo
     print(f"Avg Daily Turnover:   {avg_turnover:.2%}")
     print(f"Avg Active Positions: {avg_positions:.1f}")
     print(f"Avg Daily Friction:   {avg_friction:.4%}")
+    print(f"Execution Cost:       {exec_cost_bps:>8.1f} bps")
+    print(f"Frictional Drag Ratio:{fdr:>8.2%}")
     print("-" * 52)
     print(f"{'Metric':<18} | {'Gross':<12} | {'Net':<12}")
     print("-" * 52)

@@ -1,8 +1,10 @@
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+import plotly.graph_objects as go
+import plotly.express as px
 
-def plot_portfolio_decile_distribution(port_df: pd.DataFrame, universe_path: str = "trading_universe.csv"):
+def plot_portfolio_decile_distribution(port_df: pd.DataFrame, universe_path: str = "trading_universe.csv", model_name: str = 'Model'):
     """
     Wizualizuje rozkład kapitalizacji (decyle) dla spółek wybranych do portfela.
     Wymaga przypisania indeksu wielopoziomowego (date, ticker) w port_df.
@@ -39,7 +41,7 @@ def plot_portfolio_decile_distribution(port_df: pd.DataFrame, universe_path: str
     x_labels = decile_distribution.index.astype(int).astype(str)
     sns.barplot(x=x_labels, y=decile_distribution.values, palette='magma')
     
-    plt.title('Dystrybucja Decylowa Spółek w Portfelu (Model Naiwny MSE)', fontsize=14, pad=15)
+    plt.title(f'Decylowy Udział Spółek w Portfelu: {model_name}', fontsize=14, pad=15)
     plt.xlabel('Decyl (Zakładana konwencja: 1 = Mega Cap, 10 = Micro Cap)', fontsize=12)
     plt.ylabel('% udziału we wszystkich otwartych pozycjach OOS', fontsize=12)
     
@@ -57,7 +59,7 @@ def plot_portfolio_decile_distribution(port_df: pd.DataFrame, universe_path: str
 
 
 #zmiana składu portfela w czasie ze wzgledu na decyle
-def plot_moving_portfolio_decile_exposure(port_df: pd.DataFrame, universe_csv_path: str = "trading_universe.csv"):
+def plot_moving_portfolio_decile_exposure(port_df: pd.DataFrame, universe_csv_path: str = "data/processed/trading_universe.csv"):
 
     """
     Wizualizuje strukturę portfela w przekroju decyli.
@@ -142,3 +144,208 @@ def plot_aggregated_importance(models, feature_cols, importance_type='gain'):
     plt.show()
     
     return importance_df
+
+
+def plot_equity_curves(portfolio_results: dict):
+    """
+    Interaktywna wizualizacja krzywych kapitału.
+    
+    Parametry:
+    - portfolio_results: dict w formacie {'Nazwa Strategii': port_ts}
+      (port_ts musi zawierać index daty oraz kolumny 'cum_gross_ret' i 'cum_net_ret')
+    """
+    fig = go.Figure()
+    
+    # Paleta kolorów dla rozróżnienia modeli
+    colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b']
+    
+    for i, (model_name, df) in enumerate(portfolio_results.items()):
+        color = colors[i % len(colors)]
+        
+        # Krzywa Netto (rzeczywista) - linia ciągła
+        fig.add_trace(go.Scatter(
+            x=df.index,
+            y=df['cum_net_ret'],
+            mode='lines',
+            name=f'{model_name} (Net)',
+            line=dict(color=color, width=2.5)
+        ))
+        
+        # Krzywa Brutto (teoretyczna) - linia przerywana, domyślnie ukryta
+        fig.add_trace(go.Scatter(
+            x=df.index,
+            y=df['cum_gross_ret'],
+            mode='lines',
+            name=f'{model_name} (Gross)',
+            line=dict(color=color, dash='dot', width=1.5),
+            visible='legendonly' # Ukrywa linię na starcie, kliknij w legendę by pokazać
+        ))
+
+    # Konfiguracja layoutu analitycznego
+    fig.update_layout(
+        #title='Portfolio Equity Curves: Cumulative Returns (OOS)',
+        xaxis_title='Date',
+        yaxis_title='Cumulative Return',
+        yaxis=dict(tickformat='.1%'), # Formatowanie osi Y jako procenty
+        hovermode='x unified',        # Linia pionowa pokazująca wartości wszystkich portfeli
+        template='plotly_white',
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1
+        ),
+        margin=dict(l=40, r=40, t=60, b=40)
+    )
+    
+    fig.show()
+
+# results_dict = {
+#     'Naive MSE': metrics_mse,
+#     'LambdaRank (Surowy)': metrics_lambdarank,
+#     'Buy and Hold' : metrics_buy_and_hold,
+#     # Tutaj w przyszłości dodasz: 'LambdaRank (Cost-Adjusted Target)': port_ts_new
+# }
+
+def plot_liquidity_vs_spread(panel_df: pd.DataFrame, sample_size: int = 10000):
+    """
+    Wizualizacja korelacji między płynnością, spreadem a zmiennością.
+    """
+    # Zakładam, że masz już kolumnę wyliczonego CS Spread w panel_df.
+    # Jeśli nie, użyj wcześniej napisanej funkcji get_smoothed_cs_spread().
+    
+    df = panel_df.dropna(subset=['close', 'volume', 'cs_spread']).copy()
+    
+    # 1. Aproksymacja płynności (Dollar Volume z 20 dni)
+    df['dollar_volume'] = df['close'] * df['volume']
+    df['avg_dollar_vol_20d'] = df.groupby(level='ticker')['dollar_volume'].transform(lambda x: x.rolling(20).mean())
+    
+    # 2. Aproksymacja zmienności (jeśli nie masz w panelu gotowej kolumny vol_20d)
+    if 'vol_20d' not in df.columns:
+        df['ret_1d'] = df.groupby(level='ticker')['close'].pct_change()
+        df['vol_20d'] = df.groupby(level='ticker')['ret_1d'].transform(lambda x: x.rolling(20).std() * np.sqrt(252))
+        
+    df = df.dropna(subset=['avg_dollar_vol_20d', 'vol_20d'])
+    
+    # Pobieranie losowej próbki dla czytelności wykresu (plotowanie 1M punktów zawiesi przeglądarkę)
+    plot_df = df.sample(n=min(sample_size, len(df)), random_state=42)
+    
+    # Odrzucamy skrajne outliery dla czytelności osi
+    vol_cap = plot_df['avg_dollar_vol_20d'].quantile(0.95)
+    plot_df = plot_df[plot_df['avg_dollar_vol_20d'] <= vol_cap]
+
+    fig = px.scatter(
+        plot_df,
+        x='avg_dollar_vol_20d',
+        y='cs_spread',
+        color='vol_20d',
+        color_continuous_scale='viridis',
+        title='Market Frictions: Liquidity vs. Bid-Ask Spread vs. Volatility',
+        labels={
+            'avg_dollar_vol_20d': 'Average 20d Dollar Volume (USD)',
+            'cs_spread': 'Corwin-Schultz Spread',
+            'vol_20d': 'Annualized 20d Volatility'
+        },
+        opacity=0.6
+    )
+    
+    fig.update_layout(template='plotly_white')
+    fig.show()
+
+
+def plot_average_spread_per_decile(panel_df: pd.DataFrame, universe_path: str = "trading_universe.csv") -> pd.Series:
+    """
+    Oblicza i wizualizuje średni spread Corwina-Schultza dla każdego decyla kapitalizacji 
+    w całym uniwersum rynkowym.
+    """
+    # 1. Załadowanie metadanych o uniwersum
+    try:
+        universe_df = pd.read_csv(universe_path)
+    except FileNotFoundError:
+        print(f"Błąd: Nie znaleziono pliku {universe_path}.")
+        return pd.Series(dtype=float)
+        
+    # Standaryzacja nazwy kolumny do łączenia
+    if 'Yahoo_Ticker' in universe_df.columns:
+        universe_df = universe_df.rename(columns={'Yahoo_Ticker': 'ticker'})
+        
+    if 'MV Decile' not in universe_df.columns:
+        print("Błąd: Brak kolumny 'MV Decile' w pliku uniwersum.")
+        return pd.Series(dtype=float)
+
+    # 2. Wyizolowanie wszystkich dostępnych spreadów z panelu (globalne uniwersum)
+    if 'cs_spread' not in panel_df.columns:
+        print("Błąd: Brak kolumny 'cs_spread' w przekazanym panel_df.")
+        return pd.Series(dtype=float)
+        
+    # Reset indeksu, aby wyciągnąć 'ticker' z MultiIndeksu
+    spread_df = panel_df[['cs_spread']].dropna().reset_index()
+    
+    # 3. Złączenie panelu z informacją o decylach
+    merged_df = spread_df.merge(universe_df[['ticker', 'MV Decile']], on='ticker', how='inner')
+    
+    # 4. Konwersja na punkty bazowe (bps) dla czytelności i agregacja
+    # 1% = 100 bps (np. 0.05 * 10000 = 500 bps)
+    merged_df['cs_spread_bps'] = merged_df['cs_spread'] * 10000
+    
+    # Obliczamy średnią arytmetyczną spreadu dla każdego decyla
+    decile_spread = merged_df.groupby('MV Decile')['cs_spread_bps'].mean().sort_index()
+    
+    # 5. Wizualizacja
+    plt.figure(figsize=(10, 6))
+    
+    x_labels = decile_spread.index.astype(int).astype(str)
+    sns.barplot(x=x_labels, y=decile_spread.values, palette='viridis')
+    
+    plt.title('Średni Spread Bid-Ask (Corwin-Schultz) wg Decyli Kapitalizacji', fontsize=14, pad=15)
+    plt.xlabel('Decyl (1 = Mega Cap, 10 = Micro Cap)', fontsize=12)
+    plt.ylabel('Średni Spread [bps]', fontsize=12)
+    
+    # Dodanie wartości liczbowych nad słupkami
+    for i, v in enumerate(decile_spread.values):
+        plt.text(i, v + (max(decile_spread.values) * 0.02), f"{v:.0f}", ha='center', fontsize=10)
+        
+    plt.ylim(0, max(decile_spread.values) * 1.15) # Zapas miejsca na etykiety
+    plt.grid(axis='y', linestyle='--', alpha=0.7)
+    sns.despine()
+    plt.tight_layout()
+    plt.show()
+    
+    # Zwracamy surowe dane w razie potrzeby użycia ich gdzie indziej
+    return decile_spread
+
+
+def plot_pnl_waterfall(port_ts: pd.DataFrame, model_name: str):
+    """
+    Generuje wykres kaskadowy (Waterfall) demaskujący erozję zysków przez koszty transakcyjne.
+    Wymaga zagregowanego port_ts z kolumnami: 'gross_pnl', 'trade_friction', 'net_pnl'.
+    """
+    # Agregacja absolutnych wartości (w ujęciu sumarycznym dla całego OOS)
+    total_gross = port_ts['gross_pnl'].sum()
+    total_friction = port_ts['trade_friction'].sum()
+    total_net = port_ts['net_pnl'].sum()
+    
+    fig = go.Figure(go.Waterfall(
+        name="20", orientation="v",
+        measure=["relative", "relative", "total"],
+        x=["Gross PnL<br>(Paper Profit)", "Transaction Costs<br>(Spread Drag)", "Net PnL<br>(Realized Profit)"],
+        textposition="outside",
+        text=[f"+{total_gross:.1%}", f"-{total_friction:.1%}", f"+{total_net:.1%}"],
+        y=[total_gross, -total_friction, total_net],
+        connector={"line": {"color": "rgb(63, 63, 63)"}},
+        decreasing={"marker": {"color": "#EF553B"}}, # Czerwony dla kosztów
+        increasing={"marker": {"color": "#00CC96"}}, # Zielony dla zysków
+        totals={"marker": {"color": "#636EFA"}}      # Niebieski dla wyniku końcowego
+    ))
+
+    fig.update_layout(
+        title=f"Alpha Erosion Analysis: {model_name} (Total Cumulative OOS)",
+        showlegend=False,
+        template='plotly_white',
+        yaxis_title="Cumulative Return",
+        yaxis=dict(tickformat='.0%'),
+        margin=dict(t=60, b=40, l=40, r=40)
+    )
+
+    fig.show()
