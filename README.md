@@ -1,8 +1,8 @@
 # Quantifying spread costs in machine learing model portfolios using econometric estimators.
 
-'''
 LinkedIn article explaining key takeaways and analysis purpose: [in progress](https://www.linkedin.com/in/szymon-kot/)
-'''
+
+## Project overview
 
 This project investigates the impact of transaction costs on portfolio built using signals from various machine learning models. The purpose of this analysis was to test which models give in to these transaction costs the most, and which models are more robust, and why. I test custom targets to see how that changes model allocation, and determine which models allow us to shield the most of our capital. 
 
